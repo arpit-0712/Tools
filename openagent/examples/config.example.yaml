@@ -1,0 +1,403 @@
+# openagent — fully commented reference configuration
+#
+# Copy this file to one of:
+#   ~/.openagent/config.yaml      global
+#   ./.openagent/config.yaml      project
+#   ./.openagent.yaml             project root (highest file precedence)
+#
+# Or generate the built-in reference with:
+#   openagent config init
+#
+# Merge order (later wins):
+#   built-in defaults → global → .openagent/config.yaml → .openagent.yaml → CLI/env
+#
+# Secrets:
+#   Prefer apiKeyEnv over inline apiKey. ${VAR} and ${VAR:-fallback} are expanded.
+#   Escape a literal sequence with $${VAR}.
+
+version: 1
+
+# Must name an entry under profiles.
+defaultProfile: default
+
+# ---------------------------------------------------------------------------
+# Providers
+# ---------------------------------------------------------------------------
+# type: openai | anthropic | google | ollama | openai-compatible | openrouter | vllm | lmstudio | opencode
+providers:
+  anthropic:
+    type: anthropic
+    apiKeyEnv: ANTHROPIC_API_KEY
+    defaultModel: claude-sonnet-4-5
+    models:
+      - claude-sonnet-4-5
+      - claude-opus-4-1
+      - claude-haiku-4-5
+      - claude-3-7-sonnet-latest
+
+  openai:
+    type: openai
+    apiKeyEnv: OPENAI_API_KEY
+    defaultModel: gpt-5
+    models:
+      - gpt-5
+      - gpt-5-mini
+      - gpt-4.1
+      - gpt-4.1-mini
+      - o4-mini
+
+  google:
+    type: google
+    apiKeyEnv: GOOGLE_GENERATIVE_AI_API_KEY
+    defaultModel: gemini-2.5-pro
+    models:
+      - gemini-2.5-pro
+      - gemini-2.5-flash
+
+  openrouter:
+    type: openrouter
+    baseURL: https://openrouter.ai/api/v1
+    apiKeyEnv: OPENROUTER_API_KEY
+    defaultModel: anthropic/claude-sonnet-4.5
+    models:
+      - anthropic/claude-sonnet-4.5
+      - openai/gpt-5
+      - google/gemini-2.5-pro
+      - deepseek/deepseek-chat-v3.1
+      - qwen/qwen3-coder
+    headers:
+      HTTP-Referer: https://github.com/openagent/openagent
+      X-Title: openagent
+
+  # Fully local. No API key or network egress required.
+  ollama:
+    type: ollama
+    baseURL: http://localhost:11434/v1
+    requiresApiKey: false
+    defaultModel: qwen2.5-coder:7b
+    models:
+      - qwen2.5-coder:7b
+      - qwen2.5-coder:14b
+      - qwen3-coder
+      - deepseek-coder-v2:16b
+      - llama3.3
+
+  lmstudio:
+    type: lmstudio
+    baseURL: http://localhost:1234/v1
+    requiresApiKey: false
+    defaultModel: qwen2.5-coder-7b-instruct
+    models: []
+
+  vllm:
+    type: vllm
+    baseURL: http://localhost:8000/v1
+    requiresApiKey: false
+    defaultModel: Qwen/Qwen2.5-Coder-32B-Instruct
+    models: []
+
+  # OpenCode V2 server (https://opencode.ai). Must already be running.
+  # OPENCODE_BASE_URL overrides baseURL; OPENCODE_PASSWORD supplies the server password.
+  opencode:
+    type: opencode
+    baseURL: http://127.0.0.1:4096
+    requiresApiKey: false
+    # `default` uses the model configured in OpenCode itself.
+    defaultModel: default
+    models:
+      - default
+
+  # A custom OpenAI-compatible gateway. Remove or adjust if unused.
+  gateway:
+    type: openai-compatible
+    baseURL: ${GATEWAY_BASE_URL:-http://localhost:8080/v1}
+    apiKeyEnv: GATEWAY_API_KEY
+    headers:
+      X-Team: platform
+    models:
+      - coder-large
+      - coder-small
+    defaultModel: coder-large
+    # Per-request socket timeout.
+    timeoutMs: 120000
+
+# ---------------------------------------------------------------------------
+# Profiles
+# ---------------------------------------------------------------------------
+# A profile selects a provider and model, then optionally overrides sampling,
+# step limits, the context window, tools, and the permission mode.
+profiles:
+  default:
+    description: Anthropic Claude Sonnet — general-purpose coding default.
+    provider: anthropic
+    model: claude-sonnet-4-5
+    maxSteps: 25
+    temperature: 0.2
+    # topP: 0.95
+    # maxTokens: 8192
+    # contextWindow: 200000
+    # compactionThreshold: 0.8
+    # permissionMode: default
+    tools:
+      allow: []
+      deny: []
+
+  fast:
+    description: Low-latency profile for small edits and questions.
+    provider: anthropic
+    model: claude-haiku-4-5
+    maxSteps: 15
+    temperature: 0.1
+
+  openai:
+    provider: openai
+    model: gpt-5
+    maxSteps: 25
+    temperature: 0.2
+
+  google:
+    provider: google
+    model: gemini-2.5-pro
+    maxSteps: 25
+    contextWindow: 1000000
+    temperature: 0.2
+
+  openrouter:
+    provider: openrouter
+    model: anthropic/claude-sonnet-4.5
+    maxSteps: 25
+    temperature: 0.2
+
+  local:
+    description: Fully local Ollama profile.
+    provider: ollama
+    model: qwen2.5-coder:7b
+    maxSteps: 20
+    contextWindow: 32000
+    temperature: 0.1
+
+  opencode:
+    description: OpenCode V2 server using its configured default model (text-only).
+    provider: opencode
+    model: default
+    maxSteps: 25
+    temperature: 0.2
+
+  gateway:
+    provider: gateway
+    model: coder-large
+    maxSteps: 20
+    temperature: 0.1
+
+  readonly:
+    description: Investigation only. Plan mode denies every mutating tool.
+    provider: anthropic
+    model: claude-sonnet-4-5
+    permissionMode: plan
+    tools:
+      deny:
+        - write_file
+        - edit_file
+        - bash
+
+# ---------------------------------------------------------------------------
+# Permissions
+# ---------------------------------------------------------------------------
+permissions:
+  # default | acceptEdits | plan | bypass
+  mode: default
+
+  # Tools that never prompt in default mode.
+  autoApprove:
+    - read_file
+    - list_dir
+    - glob_files
+    - grep_search
+
+  # Tools that always prompt, even if listed in autoApprove.
+  requireApproval:
+    - write_file
+    - edit_file
+    - bash
+
+  # Refused outright in every mode, including bypass. These are the defaults;
+  # removing entries weakens the hard blocklist.
+  blockedBashPatterns:
+    - '\brm\s+(-[A-Za-z]*[rf][A-Za-z]*\s+)+(/|~|\$HOME)(\s|$)'
+    - '\brm\s+-[A-Za-z]*r[A-Za-z]*f?\s+\*(\s|$)'
+    - ':\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:'
+    - '\bmkfs(\.[A-Za-z0-9]+)?\b'
+    - '\bdd\b[^\n]*\bof=/dev/(sd|nvme|hd|mmcblk)'
+    - '>\s*/dev/(sd|nvme|hd|mmcblk)'
+    - '\b(shutdown|reboot|poweroff|halt)\b'
+    - '\bchmod\s+-R\s+777\s+/(\s|$)'
+    - '\bchown\s+-R\s+[^\s]+\s+/(\s|$)'
+    - '(^|\s)sudo(\s|$)'
+    - '\b(curl|wget)\b[^\n|]*\|\s*(ba|z|da)?sh\b'
+
+  # Commands matching these regexes skip the prompt.
+  # Keep these narrow. Blocked patterns still win.
+  autoApproveBashPatterns:
+    - '^git (status|diff|log|show|branch)\b'
+    - '^npm (test|run typecheck|run build)\b'
+    - '^ls\b'
+    - '^pwd$'
+
+  allowOutsideWorkspace: false
+
+  # Globs that may never be written (workspace-relative).
+  protectedPaths:
+    - .git/**
+    - .openagent/**
+
+  # Sensitive files. Only enforced when blockSensitiveReads is true.
+  sensitivePaths:
+    - .env
+    - .env.*
+    - '**/.env'
+    - '**/.env.*'
+    - '**/*.pem'
+    - '**/*.key'
+    - '**/id_rsa'
+    - '**/id_ed25519'
+    - '**/.ssh/**'
+
+  blockSensitiveReads: false
+
+  maxFileSizeBytes: 1000000
+  maxBashTimeoutMs: 120000
+  maxToolOutputBytes: 50000
+
+  # Environment variables inherited by bash and MCP stdio servers.
+  envAllowlist:
+    - PATH
+    - HOME
+    - USER
+    - LOGNAME
+    - SHELL
+    - TERM
+    - TMPDIR
+    - TMP
+    - TEMP
+    - LANG
+    - LC_ALL
+    - LC_CTYPE
+    - PWD
+    - SSH_AUTH_SOCK
+    - GIT_AUTHOR_NAME
+    - GIT_AUTHOR_EMAIL
+    - GIT_COMMITTER_NAME
+    - GIT_COMMITTER_EMAIL
+
+  # Extra variables injected into bash and MCP stdio servers.
+  env: {}
+
+# ---------------------------------------------------------------------------
+# Agent loop
+# ---------------------------------------------------------------------------
+agent:
+  maxSteps: 25
+  contextWindow: 128000
+
+  compaction:
+    enabled: true
+    # Fraction of the context window that triggers compaction.
+    threshold: 0.8
+    # Recent messages kept verbatim.
+    keepRecentMessages: 8
+    # Optional cheaper model for summaries.
+    # provider: anthropic
+    # model: claude-haiku-4-5
+    maxSummaryTokens: 1500
+
+  retry:
+    maxRetries: 2
+    initialDelayMs: 1000
+    maxDelayMs: 8000
+
+  requestTimeoutMs: 300000
+  maxToolFailures: 5
+
+# ---------------------------------------------------------------------------
+# Sessions
+# ---------------------------------------------------------------------------
+sessions:
+  enabled: true
+  directory: ~/.openagent/sessions
+  autoSave: true
+
+# ---------------------------------------------------------------------------
+# Prompts
+# ---------------------------------------------------------------------------
+prompts:
+  # Appended after the built-in prompt.
+  append: ''
+
+  # Instruction files discovered from the workspace and its parents.
+  instructionFiles:
+    - AGENT.md
+    - CLAUDE.md
+    - .openagent/AGENT.md
+
+  loadParentInstructions: true
+  maxInstructionBytes: 32000
+  includeEnvironment: true
+
+# ---------------------------------------------------------------------------
+# UI
+# ---------------------------------------------------------------------------
+ui:
+  # dark | light | auto
+  theme: auto
+  showTokenUsage: true
+  # collapsed | expanded
+  showToolDetails: collapsed
+  maxVisibleMessages: 200
+  diffContext: 3
+  animations: true
+
+# ---------------------------------------------------------------------------
+# Tools and plugins
+# ---------------------------------------------------------------------------
+tools:
+  # Built-in tool names to remove entirely.
+  disabled: []
+  # Relative paths, absolute paths, or package names.
+  plugins: []
+  pluginTimeoutMs: 60000
+
+# ---------------------------------------------------------------------------
+# MCP servers
+# ---------------------------------------------------------------------------
+# Tools appear to the model as mcp__<server>__<tool>.
+mcpServers:
+  filesystem:
+    transport: stdio
+    enabled: false
+    command: npx
+    args:
+      - '-y'
+      - '@modelcontextprotocol/server-filesystem'
+      - '.'
+    cwd: .
+    env: {}
+    timeoutMs: 30000
+    autoApprove: false
+
+  remote-docs:
+    # stdio | sse | streamable-http
+    transport: streamable-http
+    enabled: false
+    url: https://mcp.example.com/mcp
+    headers:
+      Authorization: Bearer ${MCP_TOKEN:-changeme}
+    timeoutMs: 30000
+    autoApprove: false
+
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+# silent | error | warn | info | debug
+logLevel: warn
+# Interactive logs always go to a file to avoid corrupting the TUI.
+# logFile: ~/.openagent/logs/openagent.log
