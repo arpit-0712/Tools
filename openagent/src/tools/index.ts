@@ -7,7 +7,7 @@ import { toError, ToolError } from '../utils/errors.js';
 import type { Logger } from '../utils/logger.js';
 import { truncateMiddle } from '../utils/text.js';
 import { bashTool } from './bash.js';
-import { editFileTool, listDirTool, readFileTool, writeFileTool } from './filesystem.js';
+import { editFileTool, listDirTool, readFileTool, writeFileTool, gitDiffTool, gitStatusTool } from './filesystem.js';
 import { McpManager, mcpToolName } from './mcp.js';
 import { PermissionManager, categoryRisk, type ApprovalRequest, type ToolCategory } from './permissions.js';
 import { loadPlugins } from './plugins.js';
@@ -72,6 +72,8 @@ export class ToolRegistry {
       globFilesTool,
       grepSearchTool,
       bashTool,
+      gitStatusTool,
+      gitDiffTool,
     ];
 
     const plugins = this.options.config.tools.plugins.length > 0

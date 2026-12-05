@@ -7,6 +7,7 @@ import { ToolError, toError } from '../utils/errors.js';
 import { relativeDisplayPath, resolveSafePath } from '../utils/paths.js';
 import { byteLength, formatBytes, isProbablyBinary, pluralize, truncateMiddle } from '../utils/text.js';
 import { defineTool, pathOptions, type ToolContext, type ToolOutcome } from './types.js';
+import { runProcess, buildSandboxEnv } from '../utils/process.js';
 
 const DEFAULT_MAX_FILE_BYTES = 1_000_000;
 
@@ -514,6 +515,147 @@ export const listDirTool = defineTool({
 });
 
 export const filesystemTools = [readFileTool, writeFileTool, editFileTool, listDirTool] as const;
+
+/** Git Status tool - shows working tree status */
+export const gitStatusTool = defineTool({
+  name: 'git_status',
+  description:
+    'Show the working tree status (files staged, unstaged, untracked). Requires approval for read-like output.',
+  category: 'read',
+  schema: z
+    .object({
+      path: z.string().default('.').describe('Repository path, relative to workspace.'),
+    })
+    .strict(),
+  summarize: (input) => `git status in ${input.path}`,
+  preview: async (input, ctx) => {
+    const directory = input.path ?? '.';
+    const safe = await resolveSafePath(directory, pathOptions(ctx, false));
+    if (!safe.isDirectory) {
+      throw new ToolError(`cwd is not a directory: ${directory}`);
+    }
+    return {
+      summary: `$ git status`,
+      details: `repo: ${relativeDisplayPath(safe.absolutePath, ctx.workspace)}`,
+      risk: 'low',
+    };
+  },
+  execute: async (input, ctx): Promise<ToolOutcome> => {
+    const directory = input.path ?? '.';
+    const safe = await resolveSafePath(directory, pathOptions(ctx, false));
+    if (!safe.isDirectory) {
+      throw new ToolError(`Path is not a directory: ${directory}`, { hint: 'Use read_file for files.' });
+    }
+    const result = await runProcess({
+      command: 'git',
+      args: ['status', '--porcelain'],
+      cwd: safe.absolutePath,
+      env: buildSandboxEnv(ctx),
+      timeoutMs: ctx.config.permissions.maxBashTimeoutMs,
+      maxOutputBytes: ctx.config.permissions.maxToolOutputBytes,
+      signal: ctx.signal,
+    });
+    if (result.spawnError !== undefined) {
+      // Not a git repo - return helpful message
+      return {
+        content: `ℹ No git repository found at ${safe.relativePath}.`,
+        isError: false,
+        metadata: { path: safe.relativePath, notGitRepo: true },
+      };
+    }
+    const stdout = result.stdout.trim();
+    if (stdout === '') {
+      return {
+        content: `✓ Working tree clean at ${safe.relativePath}.`,
+        isError: false,
+        metadata: { path: safe.relativePath, clean: true },
+      };
+    }
+    // porcelain format: <status> <file>
+    const lines = stdout.split('\n');
+    const output = lines
+      .map((line) => {
+        const status = line.slice(0, 2);
+        const file = line.slice(3);
+        // Color-code based on status
+        if (status.startsWith('M')) return `M ${file}`;
+        if (status.startsWith('A')) return `A ${file}`;
+        if (status.startsWith('D')) return `D ${file}`;
+        if (status.startsWith('?')) return `? ${file}`;
+        return ` ${file}`;
+      })
+      .join('\n');
+    return {
+      content: `Repository: ${safe.relativePath}\n${output}`,
+      isError: false,
+      metadata: { path: safe.relativePath, clean: false },
+    };
+  },
+});
+
+/** Git Diff tool - shows staged and unstaged changes */
+export const gitDiffTool = defineTool({
+  name: 'git_diff',
+  description:
+    'Show staged and unstaged changes in the working tree. Requires approval.',
+  category: 'read',
+  schema: z
+    .object({
+      path: z.string().default('.').describe('Repository path, relative to workspace.'),
+      staged: z.boolean().default(false).describe('Show staged changes only when true.'),
+    })
+    .strict(),
+  summarize: (input) => `git diff${input.staged ? ' --staged' : ''} in ${input.path}`,
+  preview: async (input, ctx) => {
+    const directory = input.path ?? '.';
+    const safe = await resolveSafePath(directory, pathOptions(ctx, false));
+    if (!safe.isDirectory) {
+      throw new ToolError(`cwd is not a directory: ${directory}`);
+    }
+    return {
+      summary: `$ git diff${input.staged ? ' --staged' : ''}`,
+      details: `repo: ${relativeDisplayPath(safe.absolutePath, ctx.workspace)}`,
+      risk: 'low',
+    };
+  },
+  execute: async (input, ctx): Promise<ToolOutcome> => {
+    const directory = input.path ?? '.';
+    const safe = await resolveSafePath(directory, pathOptions(ctx, false));
+    if (!safe.isDirectory) {
+      throw new ToolError(`Path is not a directory: ${directory}`, { hint: 'Use read_file for files.' });
+    }
+    const stagedFlag = input.staged ? '--staged' : '';
+    const result = await runProcess({
+      command: 'git',
+      args: ['diff', stagedFlag],
+      cwd: safe.absolutePath,
+      env: buildSandboxEnv(ctx),
+      timeoutMs: ctx.config.permissions.maxBashTimeoutMs,
+      maxOutputBytes: ctx.config.permissions.maxToolOutputBytes,
+      signal: ctx.signal,
+    });
+    if (result.spawnError !== undefined) {
+      return {
+        content: `ℹ No git repository found at ${safe.relativePath}.`,
+        isError: false,
+        metadata: { path: safe.relativePath, notGitRepo: true },
+      };
+    }
+    const stdout = result.stdout.trim();
+    if (stdout === '') {
+      return {
+        content: `✓ No ${input.staged ? 'staged' : 'unstaged'} changes.`,
+        isError: false,
+        metadata: { path: safe.relativePath, clean: true },
+      };
+    }
+    return {
+      content: `Repository: ${safe.relativePath}\n${stdout}`,
+      isError: false,
+      metadata: { path: safe.relativePath, clean: false },
+    };
+  },
+});
 
 /** Exported for the UI: render a preview diff without touching disk. */
 export function previewDiffForFiles(

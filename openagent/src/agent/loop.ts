@@ -26,6 +26,7 @@ export interface AgentEvents {
   onTextDelta?: (delta: string) => void;
   onReasoningDelta?: (delta: string) => void;
   onStepFinish?: (step: AgentStepInfo) => void;
+  onProgress?: (progress: { step: number; total?: number; message: string }) => void;
   onUsage?: (runUsage: LanguageModelUsage, totalUsage: LanguageModelUsage) => void;
   onCompaction?: (event: AgentCompactionEvent) => void;
   onStatus?: (message: string) => void;
@@ -431,6 +432,12 @@ function wrapEvents(events: AgentEvents, state: RunState): AgentEvents {
     onStepFinish: (step) => {
       if (step.toolCalls.length > 0) state.toolCalled = true;
       events.onStepFinish?.(step);
+      // Emit progress after each step
+      events.onProgress?.({
+        step: step.step,
+        total: step.toolCalls.length > 0 ? step.toolCalls.length : undefined,
+        message: `Step ${step.step} completed`,
+      });
     },
   };
 }
